@@ -1,0 +1,36 @@
+# License Compliance Policy Configuration
+# This is an example configuration file. Modify it according to your needs.
+
+# List of allowed licenses (SPDX IDs)
+# If this list is not empty, only these licenses will be allowed
+allowed_licenses:
+  - MIT
+  - Apache-2.0
+  - BSD-3-Clause
+  - BSD-2-Clause
+  - Python-2.0
+
+# List of licenses that require explicit approval
+require_approval:
+  - GPL-2.0-only
+  - GPL-3.0-only
+  - AGPL-3.0-only
+
+# List of denied licenses
+denied_licenses:
+  - GPL-1.0-only
+
+# Whether to check development dependencies
+check_dev_dependencies: true
+
+# License compatibility rules
+# Defines which licenses are compatible with others
+license_compatibility_rules:
+  MIT:
+    - Apache-2.0
+    - BSD-3-Clause
+    - BSD-2-Clause
+  Apache-2.0:
+    - MIT
+    - BSD-3-Clause
+    - BSD-2-Clause
