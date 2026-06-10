@@ -28,6 +28,7 @@ class ReportGenerator:
         self,
         show_tree: bool = True,
         include_dev: bool = True,
+        check_compatibility: bool = True,
     ) -> str:
         results = self._filter_results(include_dev)
 
@@ -36,31 +37,49 @@ class ReportGenerator:
 
         summary = self._generate_summary(results)
         grouped_packages = self._group_packages_by_status(results)
-        compatibility_issues = self._get_compatibility_issues(results)
 
         with self._console.capture() as capture:
             self._console.print(summary)
             self._console.print()
             self._console.print(grouped_packages)
 
-            if compatibility_issues:
-                self._console.print()
-                self._console.print(compatibility_issues)
+            if check_compatibility:
+                compatibility_issues = self._get_compatibility_issues(results)
+                if compatibility_issues:
+                    self._console.print()
+                    self._console.print(compatibility_issues)
 
             if show_tree and self._dependency_tree:
-                tree_output = self._generate_rich_tree()
+                tree_output = self._generate_rich_tree(include_dev=include_dev)
                 self._console.print()
                 self._console.print(tree_output)
 
         return capture.get()
 
-    def generate_json_report(self) -> str:
+    def generate_json_report(self, include_dev: bool = True) -> str:
+        results = self._filter_results(include_dev)
+        summary = {
+            "total": len(results),
+            "allowed": 0,
+            "not_allowed": 0,
+            "needs_approval": 0,
+            "denied": 0,
+            "unknown": 0,
+            "error": 0,
+        }
+        for result in results:
+            status = result.status
+            if status in summary:
+                summary[status] += 1
+            else:
+                summary["unknown"] += 1
+
         report_data: Dict[str, Any] = {
-            "summary": self._get_summary_dict(),
-            "results": [result.to_dict() for result in self._results],
+            "summary": summary,
+            "results": [result.to_dict() for result in results],
         }
         if self._dependency_tree:
-            report_data["dependency_tree"] = self._dependency_tree.to_dict()
+            report_data["dependency_tree"] = self._dependency_tree.to_dict(include_dev=include_dev)
         return json.dumps(report_data, indent=2, ensure_ascii=False)
 
     def export_to_csv(
@@ -118,6 +137,7 @@ class ReportGenerator:
         th {{ background-color: #f8f9fa; }}
         tr:hover {{ background-color: #f5f5f5; }}
         .status-allowed {{ color: #28a745; font-weight: bold; }}
+        .status-not_allowed {{ color: #dc3545; font-weight: bold; }}
         .status-needs_approval {{ color: #ffc107; font-weight: bold; }}
         .status-denied {{ color: #dc3545; font-weight: bold; }}
         .status-unknown {{ color: #6c757d; font-weight: bold; }}
@@ -197,6 +217,7 @@ class ReportGenerator:
         summary = {
             "total": len(self._results),
             "allowed": 0,
+            "not_allowed": 0,
             "needs_approval": 0,
             "denied": 0,
             "unknown": 0,
@@ -218,6 +239,7 @@ class ReportGenerator:
 
         total = len(results)
         allowed = status_counts.get("allowed", 0)
+        not_allowed = status_counts.get("not_allowed", 0)
         needs_approval = status_counts.get("needs_approval", 0)
         denied = status_counts.get("denied", 0)
         unknown = status_counts.get("unknown", 0)
@@ -227,12 +249,18 @@ class ReportGenerator:
         summary_text.append(f"Total Packages: {total}\n", style="bold")
         summary_text.append("  Allowed: ", style="green")
         summary_text.append(f"{allowed}\n")
-        summary_text.append("  Needs Approval: ", style="yellow")
-        summary_text.append(f"{needs_approval}\n")
-        summary_text.append("  Denied: ", style="red")
-        summary_text.append(f"{denied}\n")
-        summary_text.append("  Unknown: ", style="gray")
-        summary_text.append(f"{unknown}\n")
+        if not_allowed > 0:
+            summary_text.append("  Not Allowed: ", style="red")
+            summary_text.append(f"{not_allowed}\n")
+        if needs_approval > 0:
+            summary_text.append("  Needs Approval: ", style="yellow")
+            summary_text.append(f"{needs_approval}\n")
+        if denied > 0:
+            summary_text.append("  Denied: ", style="red")
+            summary_text.append(f"{denied}\n")
+        if unknown > 0:
+            summary_text.append("  Unknown: ", style="gray")
+            summary_text.append(f"{unknown}\n")
         if error > 0:
             summary_text.append("  Errors: ", style="red")
             summary_text.append(f"{error}\n")
@@ -256,13 +284,14 @@ class ReportGenerator:
 
         status_styles = {
             "allowed": "green",
+            "not_allowed": "red",
             "needs_approval": "yellow",
             "denied": "red",
             "unknown": "gray",
             "error": "red",
         }
 
-        for status in ["denied", "needs_approval", "unknown", "error", "allowed"]:
+        for status in ["denied", "not_allowed", "needs_approval", "unknown", "error", "allowed"]:
             if status in status_groups:
                 for result in status_groups[status]:
                     style = status_styles.get(status, "white")
@@ -290,23 +319,28 @@ class ReportGenerator:
         table.add_column("Package", style="dim", width=30)
         table.add_column("Version", width=15)
         table.add_column("License", width=20)
-        table.add_column("Issue")
+        table.add_column("Conflict Detail", width=60)
 
         for result in issues:
+            conflict_detail = "License compatibility conflict"
+            if "Conflicts:" in result.reason:
+                conflict_detail = result.reason.split("Conflicts:")[-1].strip()
+            elif "Conflict between" in result.reason:
+                conflict_detail = result.reason
             table.add_row(
                 result.package.name,
                 result.package.version,
                 result.license_info.spdx_id,
-                "Not compatible with project license",
+                conflict_detail,
             )
 
         return Panel(table, title="[bold red]License Compatibility Issues[/bold red]", border_style="red")
 
-    def _generate_rich_tree(self) -> Panel:
+    def _generate_rich_tree(self, include_dev: bool = True) -> Panel:
         if not self._dependency_tree or not hasattr(self._dependency_tree, "_roots"):
             return Panel("[yellow]No dependency tree available[/yellow]", title="[bold]Dependency Tree[/bold]", border_style="blue")
 
-        roots = self._dependency_tree._roots
+        visible_roots = [r for r in self._dependency_tree._roots if include_dev or not r.is_dev]
         tree = Tree("[bold]Dependency Tree[/bold]")
 
         def add_node(parent: Tree, pkg, visited=None):
@@ -319,9 +353,6 @@ class ReportGenerator:
                 return
             visited.add(pkg_key)
 
-            dev_marker = " [dev]" if pkg.is_dev else ""
-            license_info = f" ({pkg.license})" if pkg.license else ""
-
             node_text = Text()
             node_text.append(f"{pkg.name}@{pkg.version}")
             if pkg.license:
@@ -332,9 +363,10 @@ class ReportGenerator:
             node = parent.add(node_text)
 
             for dep in pkg.dependencies:
-                add_node(node, dep, visited.copy())
+                if include_dev or not dep.is_dev:
+                    add_node(node, dep, visited.copy())
 
-        for root in roots:
+        for root in visible_roots:
             add_node(tree, root)
 
         return Panel(tree, title="[bold]Dependency Tree[/bold]", border_style="blue")

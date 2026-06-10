@@ -124,7 +124,7 @@ class DependencyTree:
                 return pkg
         return None
 
-    def print_tree(self, indent: int = 2) -> str:
+    def print_tree(self, indent: int = 2, include_dev: bool = True) -> str:
         try:
             lines: List[str] = []
 
@@ -137,25 +137,41 @@ class DependencyTree:
                 )
 
                 new_prefix = prefix + ("    " if is_last else "│   ")
-                deps = pkg.dependencies
+                deps = [d for d in pkg.dependencies if include_dev or not d.is_dev]
                 for i, dep in enumerate(deps):
                     print_node(dep, level + 1, i == len(deps) - 1, new_prefix)
 
-            for i, root in enumerate(self._roots):
-                print_node(root, 0, i == len(self._roots) - 1)
+            visible_roots = [r for r in self._roots if include_dev or not r.is_dev]
+            for i, root in enumerate(visible_roots):
+                print_node(root, 0, i == len(visible_roots) - 1)
 
             return "\n".join(lines)
 
         except Exception as e:
             raise RuntimeError(f"Failed to print dependency tree: {e}") from e
 
-    def to_dict(self) -> Dict[str, Any]:
+    def to_dict(self, include_dev: bool = True) -> Dict[str, Any]:
         try:
+            visible_roots = [r for r in self._roots if include_dev or not r.is_dev]
+            all_visible = self.get_all_packages(include_dev=include_dev)
+
+            def _pkg_to_filtered_dict(pkg: Package) -> Dict[str, Any]:
+                filtered_deps = [d for d in pkg.dependencies if include_dev or not d.is_dev]
+                return {
+                    "name": pkg.name,
+                    "version": pkg.version,
+                    "license": pkg.license,
+                    "is_dev": pkg.is_dev,
+                    "dependencies": [_pkg_to_filtered_dict(d) for d in filtered_deps],
+                    "path": pkg.path,
+                    "package_manager": pkg.package_manager,
+                }
+
             return {
-                "roots": [root.to_dict() for root in self._roots],
-                "all_packages": [pkg.to_dict() for pkg in self._all_packages],
-                "total_count": len(self._all_packages),
-                "root_count": len(self._roots),
+                "roots": [_pkg_to_filtered_dict(r) for r in visible_roots],
+                "all_packages": [pkg.to_dict() for pkg in all_visible],
+                "total_count": len(all_visible),
+                "root_count": len(visible_roots),
             }
 
         except Exception as e:

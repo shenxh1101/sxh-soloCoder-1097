@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import os
 import sys
-from typing import List, Optional, Tuple
+from typing import Dict, List, Optional, Tuple
 
 import click
 from rich.console import Console
@@ -15,6 +15,7 @@ from .dependency_tree import DependencyTree
 from .compliance_engine import ComplianceEngine, CompliancePolicy
 from .license_db import LicenseDatabase
 from .license_fetcher import LicenseFetcher
+from .license_compatibility import LicenseCompatibilityChecker
 from .report_generator import ReportGenerator
 from .parsers import BaseParser, NpmParser, PoetryParser, GoModParser, PipParser
 
@@ -76,7 +77,9 @@ def check(
                 license_fetcher = LicenseFetcher()
                 for pkg in all_packages:
                     if not pkg.license or pkg.license == "UNKNOWN":
-                        online_license = license_fetcher.fetch_license(pkg.name, pkg.package_manager)
+                        online_license = license_fetcher.fetch_license(
+                            pkg.name, pkg.package_manager, version=pkg.version
+                        )
                         if online_license:
                             pkg.license = online_license
 
@@ -99,7 +102,7 @@ def check(
         report_generator = ReportGenerator(results, dependency_tree)
 
         if output_format == "json":
-            json_report = report_generator.generate_json_report()
+            json_report = report_generator.generate_json_report(include_dev=include_dev)
             if output:
                 with open(output, "w", encoding="utf-8") as f:
                     f.write(json_report)
@@ -115,6 +118,7 @@ def check(
             text_report = report_generator.generate_text_report(
                 show_tree=show_tree,
                 include_dev=include_dev,
+                check_compatibility=check_compatibility,
             )
             if output:
                 with open(output, "w", encoding="utf-8") as f:
@@ -123,7 +127,8 @@ def check(
             else:
                 console.print(text_report)
 
-        has_issues = any(r.status in ["denied", "error"] for r in results)
+        failing_statuses = {"denied", "error", "not_allowed", "needs_approval", "unknown"}
+        has_issues = any(r.status in failing_statuses for r in results)
         if has_issues:
             sys.exit(1)
 
@@ -276,7 +281,7 @@ def tree(project_path: str, include_dev: bool) -> None:
 
         console.print(f"[bold]Dependency Tree[/bold] - {len(all_packages)} packages")
         console.print()
-        console.print(dependency_tree.print_tree())
+        console.print(dependency_tree.print_tree(include_dev=include_dev))
 
     except Exception as e:
         console.print(f"[red]Error:[/red] {e}")
@@ -311,17 +316,34 @@ def _check_compatibility(
     results: List[ComplianceResult],
     engine: ComplianceEngine,
 ) -> List[ComplianceResult]:
-    project_licenses = [r for r in results if not r.package.is_dev]
-    if not project_licenses:
+    active_results = [r for r in results if r.status != "skipped" and r.license_info.spdx_id != "UNKNOWN"]
+    if len(active_results) < 2:
         return results
 
-    main_license = project_licenses[0].license_info.spdx_id
+    license_db = LicenseDatabase()
+    compat_checker = LicenseCompatibilityChecker(license_db)
+
+    unique_licenses = sorted(set(
+        r.license_info.spdx_id for r in active_results
+    ))
+
+    conflict_map: Dict[str, List[str]] = {}
+    for i, lic1 in enumerate(unique_licenses):
+        for lic2 in unique_licenses[i + 1:]:
+            if not compat_checker.can_combine(lic1, lic2):
+                reason = compat_checker.explain_incompatibility(lic1, lic2)
+                conflict_map.setdefault(lic1, []).append(f"{lic2}: {reason}")
+                conflict_map.setdefault(lic2, []).append(f"{lic1}: {reason}")
 
     for result in results:
-        if result.status != "skipped":
-            result.compatible_with_project = engine.is_compatible(
-                main_license, result.license_info.spdx_id
-            )
+        if result.status == "skipped":
+            continue
+        spdx_id = result.license_info.spdx_id
+        if spdx_id in conflict_map:
+            result.compatible_with_project = False
+            result.reason += f" | Conflicts: {'; '.join(conflict_map[spdx_id])}"
+        else:
+            result.compatible_with_project = True
 
     return results
 

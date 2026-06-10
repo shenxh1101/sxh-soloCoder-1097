@@ -42,8 +42,10 @@ class LicenseCompatibilityChecker:
         ]
 
         strong_copyleft = [
+            "GPL-2.0",
             "GPL-2.0-only",
             "GPL-2.0-or-later",
+            "GPL-3.0",
             "GPL-3.0-only",
             "GPL-3.0-or-later",
         ]
@@ -66,6 +68,12 @@ class LicenseCompatibilityChecker:
             "GPL-2.0-only",
             "Apache-2.0",
             "GPL-2.0-only is incompatible with Apache-2.0 due to conflicting patent grant clauses. "
+            "Apache-2.0 explicitly grants patent rights, while GPL-2.0 does not allow such additional restrictions.",
+        )
+        self._set_incompatible(
+            "GPL-2.0",
+            "Apache-2.0",
+            "GPL-2.0 is incompatible with Apache-2.0 due to conflicting patent grant clauses. "
             "Apache-2.0 explicitly grants patent rights, while GPL-2.0 does not allow such additional restrictions.",
         )
         self._set_incompatible(
@@ -109,11 +117,23 @@ class LicenseCompatibilityChecker:
             "Apache-2.0's patent grant clause is incompatible with GPL-2.0-only's requirement that no additional restrictions be imposed. "
             "This is a well-known licensing conflict.",
         )
+        self._set_incompatible(
+            "Apache-2.0",
+            "GPL-2.0",
+            "Apache-2.0's patent grant clause is incompatible with GPL-2.0's requirement that no additional restrictions be imposed. "
+            "This is a well-known licensing conflict.",
+        )
 
         self._set_incompatible(
             "CDDL-1.0",
             "GPL-2.0-only",
             "CDDL-1.0 is incompatible with GPL-2.0-only. The file-level copyleft of CDDL conflicts "
+            "with the project-level copyleft of GPL-2.0.",
+        )
+        self._set_incompatible(
+            "CDDL-1.0",
+            "GPL-2.0",
+            "CDDL-1.0 is incompatible with GPL-2.0. The file-level copyleft of CDDL conflicts "
             "with the project-level copyleft of GPL-2.0.",
         )
 

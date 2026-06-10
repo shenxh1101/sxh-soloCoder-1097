@@ -1,0 +1,10 @@
+allowed_licenses:
+  - MIT
+
+require_approval: []
+
+denied_licenses: []
+
+check_dev_dependencies: true
+
+license_compatibility_rules: {}
